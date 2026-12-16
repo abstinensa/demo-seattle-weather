@@ -1,0 +1,70 @@
+name: Security
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.17"
+
+      - name: Install gitleaks
+        run: |
+          set -euo pipefail
+          version=8.30.1
+          archive="gitleaks_${version}_linux_x64.tar.gz"
+          checksum=551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+          cd "${RUNNER_TEMP}"
+          curl -fsSL -o "$archive" \
+            "https://github.com/gitleaks/gitleaks/releases/download/v${version}/${archive}"
+          echo "${checksum}  ${archive}" | sha256sum -c
+          tar -xzf "$archive" gitleaks
+          sudo mv gitleaks /usr/local/bin/gitleaks
+
+      - name: Secret scan
+        run: |
+          set -euo pipefail
+          if ! gitleaks detect --source . --redact --no-banner --exit-code 1; then
+            echo "::error::gitleaks found a secret-shaped string. The finding names the file and the rule. Remove the value from the tree, replace it with an environment variable, and rotate the credential. This job scans git history as well as the worktree."
+            exit 1
+          fi
+
+      - name: Insecure code patterns
+        run: |
+          set -euo pipefail
+          if ! python3 scripts/check_insecure_patterns.py; then
+            echo "::error::The pattern check failed. Each line above names the file and the reason. Fix that line; do not delete the check."
+            exit 1
+          fi
+
+      - name: Lockfile matches project
+        run: |
+          set -euo pipefail
+          if ! uv lock --check; then
+            echo "::error::uv.lock does not match pyproject.toml. Run uv lock and commit the updated uv.lock."
+            exit 1
+          fi
+
+      - name: Dependency audit
+        run: |
+          set -euo pipefail
+          if ! uv audit --preview-features audit-command --frozen --no-progress; then
+            echo "::error::uv audit found a vulnerable dependency in uv.lock. Upgrade that package (uv lock, with the floors in pyproject.toml [tool.uv] constraint-dependencies) until this command exits 0. Do not add an ignore without a fixed version."
+            exit 1
+          fi
+
+      - name: App still renders
+        run: uv run --frozen python scripts/smoke_app.py

@@ -8,3 +8,11 @@ wheels/
 
 # Virtual environments
 .venv
+
+# Secrets. Streamlit reads credentials from .streamlit/secrets.toml.
+.env
+.env.*
+!.env.example
+.streamlit/secrets.toml
+*.pem
+*.key
