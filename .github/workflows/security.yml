@@ -2,6 +2,7 @@ name: Security
 
 on:
   push:
+    branches: [main]
   pull_request:
 
 permissions:
@@ -27,9 +28,14 @@ jobs:
           version=8.30.1
           archive="gitleaks_${version}_linux_x64.tar.gz"
           checksum=551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
+          url="https://github.com/gitleaks/gitleaks/releases/download/v${version}/${archive}"
           cd "${RUNNER_TEMP}"
-          curl -fsSL -o "$archive" \
-            "https://github.com/gitleaks/gitleaks/releases/download/v${version}/${archive}"
+          # GitHub release downloads occasionally return 504. Retry those
+          # before failing the job; a download error is not a secret finding.
+          if ! curl -fsSL --retry 5 --retry-all-errors --retry-delay 2 -o "$archive" "$url"; then
+            echo "::error::Could not download gitleaks ${version} from ${url}. The error above is from the download, not from a secret finding. Re-run the job once the release URL answers."
+            exit 1
+          fi
           echo "${checksum}  ${archive}" | sha256sum -c
           tar -xzf "$archive" gitleaks
           sudo mv gitleaks /usr/local/bin/gitleaks
